@@ -1,0 +1,178 @@
+# ============================================================================
+# Froth TestOps — Automation Script Execution Workflow
+#
+# Executes froth-webdriverio-framework test suites on GitHub Actions,
+# triggered by the Froth TestOps platform (workflow_dispatch).
+#
+# Steps:
+#   1. Notifies the TestOps backend that the run started (webhook)
+#   2. Checks out the project repository
+#   3. Installs the current Node.js LTS release
+#   4. Installs the froth-webdriverio-framework package
+#   5. Generates a unique BrowserStack build name
+#   6. Runs the WebdriverIO suites using the framework's shared config
+#
+# Location in consumer projects: .github/workflows/TriggerAction.yml
+# ============================================================================
+
+name: 'Automation Script Execution'
+
+on:
+  workflow_dispatch:
+    inputs:
+      organisation_url:
+        description: 'organisation url'
+        required: true
+        default: 'devapi.frothtestops.com'
+
+      filepath:
+        description: 'suite file path'
+        required: true
+        default: 'default_username'
+
+      execution_id:
+        description: 'execution_id-integer value '
+        required: true
+        default: '0'
+
+      api_token:
+        description: 'api_token'
+        required: true
+        default: 'cscscs'
+
+      execution_agent:
+        description: 'execution agent'
+        required: true
+        default: 'ubuntu-24.04'
+
+      platform:
+        description: 'platform'
+        required: true
+        default: 'browserstack'
+
+      yml_path:
+        description: 'yml path'
+        required: true
+        default: 'cascasca'
+
+      media:
+        description: 'media urls comma separated'
+        required: true
+        default: 'NONE'
+
+jobs:
+  test:
+    runs-on: ${{ github.event.inputs.execution_agent }}
+
+    steps:
+      # ✅ Webhook for Linux/Mac (Bash)
+      - name: Notify Django Webhook (Linux/Mac)
+        if: runner.os != 'Windows'
+        env:
+          EXECUTION_ID: ${{ github.event.inputs.execution_id }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          echo "sending webhook with execution id: $EXECUTION_ID"
+
+          # Construct GitHub Actions URL
+          GITHUB_ACTIONS_URL="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          echo "GitHub Actions URL: $GITHUB_ACTIONS_URL"
+
+          RESPONSE=$(curl -s -o response.txt -w "%{http_code}" -X POST ${{ github.event.inputs.organisation_url }}/api/github-webhook-workflow/ \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"execution_id\": \"$EXECUTION_ID\",
+              \"run_number\": \"$GITHUB_RUN_NUMBER\",
+              \"github_actions_url\": \"$GITHUB_ACTIONS_URL\",
+              \"repository\": \"$GITHUB_REPOSITORY\",
+              \"workflow_run_id\": \"$GITHUB_RUN_ID\"
+            }")
+
+          echo "Webhook Response Code: $RESPONSE"
+          echo "Response Body:"
+          cat response.txt
+
+          if [ "$RESPONSE" -ne 200 ]; then
+            echo "❌ Webhook failed"
+            exit 1
+          else
+            echo "✅ Webhook succeeded"
+          fi
+
+      # ✅ Webhook for Windows (PowerShell + Invoke-RestMethod)
+      - name: Notify Django Webhook (Windows)
+        if: runner.os == 'Windows'
+        env:
+          EXECUTION_ID: ${{ github.event.inputs.execution_id }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        shell: powershell
+        run: |
+          Write-Host "sending webhook with execution id: $env:EXECUTION_ID"
+
+          # Construct GitHub Actions URL
+          $githubActionsUrl = "https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          Write-Host "GitHub Actions URL: $githubActionsUrl"
+
+          $body = @{
+            execution_id = "$env:EXECUTION_ID"
+            run_number = "$env:GITHUB_RUN_NUMBER"
+            github_actions_url = "$githubActionsUrl"
+            repository = "$env:GITHUB_REPOSITORY"
+            workflow_run_id = "$env:GITHUB_RUN_ID"
+          } | ConvertTo-Json -Compress
+
+          try {
+              $response = Invoke-RestMethod -Uri "${{ github.event.inputs.organisation_url }}/api/github-webhook-workflow/" `
+              -Method Post `
+              -Body $body `
+              -ContentType "application/json"
+              Write-Host "✅ Webhook succeeded: $response"
+          } catch {
+              Write-Error "❌ Webhook failed: $_"
+              exit 1
+          }
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Install Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 'lts/*'
+          check-latest: true
+
+      - name: Install dependencies
+        run: npm install froth-webdriverio-framework@prod
+
+      - name: Generate unique build number
+        id: build-number
+        run: node generate-build-name.js
+
+      - name: Output build information
+        run: |
+          echo "BROWSERSTACK_BUILD_NAME: $BROWSERSTACK_BUILD_NAME"
+          echo "CICD_RUN_ID: $CICD_RUN_ID"
+
+      - name: Run WebdriverIO tests
+        env:
+          ORGANISATION_DOMAIN_URL: ${{ github.event.inputs.organisation_url }}
+          EXECUTION_ID: ${{ github.event.inputs.execution_id }}
+          FROTH_TESTOPS_BUILD_NAME: ${{ env.BROWSERSTACK_BUILD_NAME }}
+          CICD_RUN_ID: ${{ env.CICD_RUN_ID }}
+          YML_NAME: ${{ github.event.inputs.yml_path }}
+          PLATFORM: ${{ github.event.inputs.platform }}
+          SUITE: ${{ github.event.inputs.filepath }}
+          API_TOKEN: ${{ github.event.inputs.api_token }}
+          BS_UPLOAD_MEDIA: ${{ github.event.inputs.media }}
+        run: |
+          echo "execution id  : ${{ github.event.inputs.execution_id }}"
+          echo "SUITE : ${{ github.event.inputs.filepath }}"
+          echo "YML_NAME : ${{ github.event.inputs.yml_path }}"
+          echo "PLATFORM : ${{ github.event.inputs.platform }}"
+
+          npx wdio ./node_modules/froth-webdriverio-framework/froth_configs/wdio.common.conf.js
