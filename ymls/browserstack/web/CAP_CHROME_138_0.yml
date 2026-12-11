@@ -1,0 +1,11 @@
+accessKey: QjlSeDI4TVRLRnpSSjJRRVZLMWM=
+browserName: chrome
+browserVersion: '138.0'
+buildIdentifier: ${BUILD_NUMBER}
+consoleLogs: info
+debug: true
+interactiveDebugging: true
+networkLogs: true
+os: OS X
+osVersion: Big Sur
+userName: naveen_OSt3Pw
